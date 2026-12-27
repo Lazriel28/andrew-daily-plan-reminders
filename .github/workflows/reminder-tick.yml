@@ -1,0 +1,53 @@
+name: Reminder tick
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: reminder-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the app to send any due reminders
+        env:
+          PUSH_RUN_SECRET: ${{ secrets.PUSH_RUN_SECRET }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -m 30 -o response.json -w "%{http_code}" \
+            -X POST "https://andrew-daily-plan-aqp00m.freebuff.site/api/push/run" \
+            -H "Authorization: Bearer ${PUSH_RUN_SECRET}" \
+            -H "Content-Type: application/json" \
+            --data '{"source":"github-actions"}')
+          echo "HTTP ${code}"
+          cat response.json
+          echo
+          test "${code}" = "200"
+
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record today's date once per day
+        run: |
+          set -euo pipefail
+          today=$(date -u +%Y-%m-%d)
+          echo "${today}" > last-keepalive.txt
+          git config user.name "Andrew Reminder Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last-keepalive.txt
+          if git diff --cached --quiet; then
+            echo "Keepalive already recorded for ${today}."
+            exit 0
+          fi
+          git commit -m "Keepalive ${today} [skip ci]"
+          git push
